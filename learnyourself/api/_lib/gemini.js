@@ -7,9 +7,9 @@ export function primaryModel() {
   return (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
 }
 
-// Google API keys for AI Studio are "AIza" + 35 URL-safe characters.
+// Keys come as "AIza…" (classic) or "AQ.…" (newer): only sanity-check the shape; Google validates the real key.
 export function looksLikeGeminiKey(k) {
-  return typeof k === 'string' && /^AIza[0-9A-Za-z_\-]{30,60}$/.test(k.trim());
+  return typeof k === 'string' && /^[0-9A-Za-z][0-9A-Za-z_.\-]{19,199}$/.test(k.trim());
 }
 
 // Cheap, quota-free check: list one model with the key.
