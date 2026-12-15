@@ -48,7 +48,7 @@ globalThis.fetch = async (url, opts = {}) => {
     if (geminiMode === 'quota') return json(429, { error: { status: 'RESOURCE_EXHAUSTED' } });
     if (geminiMode === 'location') return json(400, { error: { status: 'FAILED_PRECONDITION', message: 'User location is not supported for the API use.' } });
     if (geminiMode === 'cutoff') return json(200, { candidates: [{ content: { parts: [{ text: '{"reply":"half an ans' }] }, finishReason: 'MAX_TOKENS' }] });
-    if (geminiMode === 'retired' && model === 'gemini-2.5-flash') return json(404, { error: { status: 'NOT_FOUND' } });
+    if (geminiMode === 'retired' && model === 'retired-model') return json(404, { error: { status: 'NOT_FOUND' } });
     const last = body.contents.at(-1).parts[0].text;
     const reply = { reply: `answer to: ${last}`, follow_ups: ['next?'], citations: [{ page: 2, excerpt: 'from p2' }, { page: 99, excerpt: 'invented' }] };
     return json(200, { candidates: [{ content: { parts: [{ text: JSON.stringify(reply) }] }, finishReason: 'STOP' }] });
@@ -108,6 +108,7 @@ test('bad key format and Google-rejected keys are not saved', async () => {
   validKeys.delete(KEY_A);
   r = await call(keyHandler, { method: 'POST', token: 'token-a', body: { apiKey: KEY_A } });
   assert.equal(r.status, 400); assert.equal(r.body.error, 'key-invalid');
+  assert.match(r.body.detail, /active and enabled for the Gemini API/);
   assert.equal(db.size, 0);
 });
 
@@ -125,7 +126,7 @@ test('each user is answered with their OWN key', async () => {
   assert.equal(a.status, 200); assert.equal(b.status, 200);
   assert.equal(a.body.reply, 'answer to: from A');
   assert.deepEqual(geminiCalls.map((c) => c.key), [KEY_A, KEY_B]);
-  assert.equal(geminiCalls[0].model, 'gemini-2.5-flash');
+  assert.equal(geminiCalls[0].model, 'gemini-flash-latest');
   assert.deepEqual(a.body.citations, [], 'no document attached → no citations');
 });
 
@@ -162,9 +163,16 @@ test('quota errors and retired models are handled', async () => {
   let r = await call(chatHandler, { method: 'POST', token: 'token-a', body: chatBody('q') });
   assert.equal(r.status, 429); assert.equal(r.body.error, 'gemini-quota');
   geminiMode = 'retired'; geminiCalls = [];
-  r = await call(chatHandler, { method: 'POST', token: 'token-a', body: chatBody('q') });
+  const previousModel = process.env.GEMINI_MODEL;
+  process.env.GEMINI_MODEL = 'retired-model';
+  try {
+    r = await call(chatHandler, { method: 'POST', token: 'token-a', body: chatBody('q') });
+  } finally {
+    if (previousModel === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = previousModel;
+  }
   assert.equal(r.status, 200);
-  assert.deepEqual(geminiCalls.map((c) => c.model), ['gemini-2.5-flash', 'gemini-flash-latest']);
+  assert.deepEqual(geminiCalls.map((c) => c.model), ['retired-model', 'gemini-flash-latest']);
 });
 
 test('ciphertext is bound to its user and tamper-evident', () => {

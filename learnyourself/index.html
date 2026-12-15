@@ -1043,7 +1043,7 @@ const store=(()=>{
   return{
     get ready(){return ready;},get uid(){return uid;},get engine(){return engine;},get online(){return online;},
     get outboxCount(){return outbox.length;},get lastSync(){return lastSync;},get sb(){return sb;},get cloudSession(){return cloudSession;},
-    get hosted(){return !!hosted;},get geminiModel(){return hosted&&hosted.model||'gemini-2.5-flash';},get recovery(){return recovery;},get keyInfo(){return keyInfo;},
+    get hosted(){return !!hosted;},get geminiModel(){return hosted&&hosted.model||'gemini-flash-latest';},get recovery(){return recovery;},get keyInfo(){return keyInfo;},
     clearRecovery(){recovery=false;},
     sub:(t,fn)=>{if(!subs.has(t))subs.set(t,new Set());subs.get(t).add(fn);return()=>subs.get(t).delete(fn);},
     list:(t)=>(cache[t]||[]).slice(),

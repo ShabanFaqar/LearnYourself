@@ -4,7 +4,7 @@ const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const FALLBACK_MODEL = 'gemini-flash-latest';
 
 export function primaryModel() {
-  return (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+  return (process.env.GEMINI_MODEL || 'gemini-flash-latest').trim();
 }
 
 // Keys come as "AIza…" (classic) or "AQ.…" (newer): only sanity-check the shape; Google validates the real key.
@@ -22,7 +22,7 @@ export async function validateKey(apiKey) {
   }
   if (r.ok) return true;
   if (r.status === 400 || r.status === 401 || r.status === 403) {
-    throw httpError(400, 'key-invalid', { detail: 'Google rejected this API key. Copy it again from aistudio.google.com/apikey.' });
+    throw httpError(400, 'key-invalid', { detail: 'Google rejected this API key. Check that it is active and enabled for the Gemini API. For cloud accounts, website-referrer-only restrictions will not work because requests come from the server.' });
   }
   if (r.status === 429) return true; // valid key, just rate limited right now
   throw httpError(502, 'gemini-error', { detail: 'Google returned an error while checking the key. Try again.' });

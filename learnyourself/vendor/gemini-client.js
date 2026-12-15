@@ -37,7 +37,7 @@ export async function validateKey(apiKey, { fetchImpl = globalThis.fetch } = {})
   }, 10_000, fetchImpl);
   if (response.ok || response.status === 429) return true;
   if ([400, 401, 403].includes(response.status)) {
-    throw failure('key-invalid', 'Google rejected this API key. Check it in aistudio.google.com/apikey.', response.status);
+    throw failure('key-invalid', 'Google rejected this API key. Check that it is active and enabled for the Gemini API.', response.status);
   }
   throw failure('gemini-error', 'Google returned an error while checking the key. Try again.', response.status);
 }
@@ -136,7 +136,7 @@ async function generateForModel(apiKey, model, payload, deadline, fetchImpl) {
   throw failure('gemini-error', 'Gemini returned an error. Try again.', response.status);
 }
 
-export async function generate(apiKey, body, { model = 'gemini-2.5-flash', fetchImpl = globalThis.fetch } = {}) {
+export async function generate(apiKey, body, { model = 'gemini-flash-latest', fetchImpl = globalThis.fetch } = {}) {
   const contents = cleanMessages(body.messages);
   const question = contents[contents.length - 1].parts[0].text;
   const chunks = selectChunks(body.context_chunks, question);

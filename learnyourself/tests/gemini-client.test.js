@@ -40,7 +40,7 @@ test('Gemini generation parses response and filters citations to attached pages'
     context_chunks: [{ page: 2, content: 'Relevant document excerpt.' }],
   }, {
     fetchImpl: async (url, opts) => {
-      assert.match(url, /\/models\/gemini-2\.5-flash:generateContent$/);
+      assert.match(url, /\/models\/gemini-flash-latest:generateContent$/);
       assert.equal(opts.headers['x-goog-api-key'], KEY);
       const body = JSON.parse(opts.body);
       assert.deepEqual(body.contents, [{ role: 'user', parts: [{ text: 'Explain this\n\nwith the document' }] }]);
@@ -57,7 +57,7 @@ test('Gemini generation parses response and filters citations to attached pages'
     reply: 'Answer',
     follow_ups: ['Next question'],
     citations: [{ page: 2, excerpt: 'Quote' }],
-    model: 'gemini-2.5-flash',
+    model: 'gemini-flash-latest',
   });
 });
 
