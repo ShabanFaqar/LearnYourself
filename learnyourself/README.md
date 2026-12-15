@@ -60,7 +60,7 @@ Don't change it after users have saved keys. If you do, they will have to enter 
 | `SUPABASE_ANON_KEY` | anon / publishable key |
 | `SUPABASE_SERVICE_ROLE_KEY` | service_role / secret key |
 | `KEY_ENCRYPTION_SECRET` | the string from step 2 |
-| `GEMINI_MODEL` | optional, defaults to `gemini-2.5-flash` |
+| `GEMINI_MODEL` | optional, defaults to `gemini-flash-latest` |
 
 4. Click **Deploy**.
 
@@ -99,10 +99,10 @@ This only affects confirmation and password-reset links for existing hosted acco
 | Symptom | Fix |
 |---|---|
 | Account created on one device is missing elsewhere | Device-only accounts do not sync. Use the app's export/import options to move data. |
-| Gemini key cannot be saved from Settings | Check the key at aistudio.google.com/apikey and make sure the browser can reach Google. |
-| "Google rejected this API key" | Make a new key at aistudio.google.com/apikey and paste the whole thing (starts with `AIza`). |
+| Gemini key cannot be saved from Settings | Check that the key at aistudio.google.com/apikey is active and enabled for the Gemini API. For device-only accounts, make sure the browser can reach Google. |
+| "Google rejected this API key" | Make sure the key is active and restricted to the Gemini API. For cloud accounts, do not use website-referrer-only restrictions because Gemini requests come from the server. |
 | "Gemini free-tier quota is used up" | Wait a minute, or use a key from another Google account. |
-| "Model … is not available" | Set `GEMINI_MODEL` to a current model, such as `gemini-2.5-flash` or `gemini-flash-latest`, and redeploy. |
+| "Model … is not available" | Set `GEMINI_MODEL` to a current model, such as `gemini-flash-latest`, and redeploy. |
 | Existing hosted account: "Your saved Gemini key could not be decrypted" | `KEY_ENCRYPTION_SECRET` changed. The user should save the key again in Settings. |
 
 ## Run the tests locally
