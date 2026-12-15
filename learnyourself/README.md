@@ -2,9 +2,9 @@
 
 An academic workspace: deadlines, subjects, quizzes, mind maps, a mistake detective and an AI study assistant.
 
-- **Accounts** with Supabase Auth (email + password, password reset by email).
-- **Every chat is saved** to the user's account, along with quizzes, deadlines, documents, progress and mind maps. Signing in on another device brings it all back, and open devices update within about a second.
-- **Each user brings their own Gemini API key** when they create an account. The server checks it with Google, encrypts it with AES-256-GCM, and never sends it back to any browser. The assistant uses that user's key for that user's chats only.
+- **Device-only accounts** use a name and password. No email or Google login is required; accounts and study data stay in this browser and do not sync across devices.
+- **Password recovery** uses a code shown on this device. Keep your password safe: there is no email-based recovery.
+- **Offline-first AI** works without a Google account or API key. Existing hosted accounts can still use the Gemini API described below.
 - **One-click demo** stays in the browser (no account, offline engine) so judges can look around without signing up.
 
 ```
@@ -18,9 +18,13 @@ supabase/schema.sql     run once in Supabase
 vercel.json             function timeout + security headers
 ```
 
-There is no build step and no npm install. Vercel serves `index.html` and turns each file in `api/` into a serverless function.
+There is no build step and no npm install. Vercel serves `index.html` and turns each file in `api/` into a serverless function. The Supabase-backed APIs are retained for existing hosted accounts; new accounts are device-only.
 
 ---
+
+## Optional: hosted services for existing accounts
+
+New accounts do not use Supabase, email confirmation, or Google sign-in. The following hosted setup is only needed to keep supporting existing cloud accounts and their Gemini keys.
 
 ## 1. Create the database (Supabase, free)
 
@@ -30,7 +34,7 @@ There is no build step and no npm install. Vercel serves `index.html` and turns 
    - **Project URL**, like `https://abcd1234.supabase.co`
    - **anon / publishable** key (safe for browsers)
    - **service_role / secret** key (**server only**; never put it in `index.html`)
-4. Optional, for a smooth hackathon demo: **Authentication → Sign In / Providers → Email** → turn **off** "Confirm email". New users then go straight in. If you leave it on, users get a confirmation email first, and that works too.
+4. For existing hosted accounts, **Authentication → Sign In / Providers → Email** controls whether Supabase requires email confirmation.
 
 ## 2. Make an encryption secret
 
@@ -67,24 +71,22 @@ vercel env add SUPABASE_URL            # repeat for each variable above
 vercel --prod
 ```
 
-## 4. Tell Supabase your site's address
+## 4. Set redirect URLs for existing hosted accounts
 
 In Supabase → **Authentication → URL Configuration**:
 - **Site URL:** `https://YOUR-APP.vercel.app`
 - **Redirect URLs:** add `https://YOUR-APP.vercel.app/**`
 
-Without this, confirmation and password-reset emails would link to localhost.
+This only affects confirmation and password-reset links for existing hosted accounts.
 
 ## 5. Check it works
 
 1. Open `https://YOUR-APP.vercel.app/api/config`. You should see JSON with your Supabase URL. If you see `"missing": [...]`, those env vars aren't set; add them and redeploy.
-2. Open the site → **Create account**. Fill in the form and paste a Gemini key from <https://aistudio.google.com/apikey>.
-3. **AI Study Assistant** → ask "Explain recursion". The answer should be tagged **Gemini**.
-4. Open the site in another browser or on your phone and sign in. The chat is there.
-5. Create a second account. It sees none of the first account's chats and uses its own key.
-6. In Supabase → **Table Editor → user_records**, rows appear per user. Under `user_gemini_keys`, the key column is only ciphertext.
+2. Open the site → **Create account**. Enter a name and password; the account is saved only in that browser.
+3. **AI Study Assistant** works with the offline engine without a Google API key.
+4. To use the same workspace elsewhere, export your data and import it on that device; accounts do not sync.
 
-## How users' data is stored
+## How existing hosted accounts' data is stored
 
 - `user_records`: one row per app record (`tbl` = `chat_messages`, `chat_conversations`, `deadlines` …, `data` = the record as JSON). Row Level Security means each user can only read and write their own rows. A user's data is deleted if their auth user is deleted.
 - `chat_history`: a view that shows a user's saved chats as plain rows (role, content, conversation title, time).
@@ -94,13 +96,11 @@ Without this, confirmation and password-reset emails would link to localhost.
 
 | Symptom | Fix |
 |---|---|
-| Sign-up/sign-in buttons say "Accounts are unavailable" | `/api/config` isn't returning config. Check the env vars and redeploy. |
+| Account created on one device is missing elsewhere | Device-only accounts do not sync. Use the app's export/import options to move data. |
 | "Google rejected this API key" | Make a new key at aistudio.google.com/apikey and paste the whole thing (starts with `AIza`). |
 | "Gemini free-tier quota is used up" | Wait a minute, or use a key from another Google account. |
 | "Model … is not available" | Set `GEMINI_MODEL` to a current model, such as `gemini-2.5-flash` or `gemini-flash-latest`, and redeploy. |
-| Confirmation email link goes to localhost | Do step 4. |
-| "Your saved Gemini key could not be decrypted" | `KEY_ENCRYPTION_SECRET` changed. The user should save the key again in Settings. |
-| Chats don't appear on the second device | Make sure both devices are signed in to the same account (not the demo), then use Settings → Sync → **Sync now**. |
+| Existing hosted account: "Your saved Gemini key could not be decrypted" | `KEY_ENCRYPTION_SECRET` changed. The user should save the key again in Settings. |
 
 ## Run the tests locally
 

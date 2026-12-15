@@ -1060,26 +1060,6 @@ const store=(()=>{
       if(sess&&sess.engine==='local'){await hydrate(sess.uid,'local');ready=true;emit('*');return sess;}
       if(sess&&sess.engine==='cloud')await DB.kvDel('session');
       ready=true;emit('*');return null;},
-    /* ---- hosted accounts (Supabase Auth) ---- */
-    async hostedSignUp(f){ if(!client)throw new Error('Accounts are unavailable right now.');
-      const email=f.email.toLowerCase().trim();
-      const{data,error}=await client.auth.signUp({email,password:f.password,options:{emailRedirectTo:location.origin+location.pathname,data:{name:f.name.trim(),university:f.university.trim(),degree:f.degree,semester:f.semester,learning_style:f.learning_style}}});
-      if(error)throw error;
-      if(data.user&&Array.isArray(data.user.identities)&&data.user.identities.length===0)throw new Error('An account with this email already exists. Sign in instead.');
-      // The key is never stored in the browser: it is sent straight to /api/key once a session exists.
-      // If email confirmation is on there is no session yet, so the user adds the key after first sign-in.
-      if(!data.session)return{confirmEmail:true,email,hadKey:!!f.gemini_key};
-      const s=await enterCloud(data.session);let keyError=null;
-      if(f.gemini_key){try{keyInfo=await api('/api/key',{method:'POST',body:JSON.stringify({apiKey:f.gemini_key.trim()})});emit('*');}catch(e){keyError=e.detail||e.message;}}
-      return{...s,keyError};},
-    async hostedSignIn(email,password){ if(!client)throw new Error('Accounts are unavailable right now.');
-      const{data,error}=await client.auth.signInWithPassword({email:email.toLowerCase().trim(),password});
-      if(error)throw new Error(/confirm/i.test(error.message)?'Confirm your email first — check your inbox for the link.':/invalid/i.test(error.message)?'Wrong email or password.':error.message);
-      return enterCloud(data.session);},
-    async hostedReset(email){ if(!client)throw new Error('Accounts are unavailable right now.');
-      const{error}=await client.auth.resetPasswordForEmail(email.toLowerCase().trim(),{redirectTo:location.origin+location.pathname+'?ly=reset'});if(error)throw error;},
-    async hostedUpdatePassword(password){ if(!client)throw new Error('Accounts are unavailable right now.');
-      const{error}=await client.auth.updateUser({password});if(error)throw error;recovery=false;},
     async accessToken(){ if(!client)return null;const{data}=await client.auth.getSession();return data.session?data.session.access_token:null;},
     /* ---- the user's own Gemini key (stored encrypted by /api/key, never readable from the browser) ---- */
     async keyStatus(force){ if(engine!=='cloud'||!client)return null; if(keyInfo&&!force)return keyInfo;
@@ -1088,24 +1068,24 @@ const store=(()=>{
     async deleteGeminiKey(){ keyInfo=await api('/api/key',{method:'DELETE'});emit('*');return keyInfo;},
     api,
     /* ---- local (on-device) accounts: used for the demo and when no server is configured ---- */
-    async registerLocal(data){ const email=data.email.toLowerCase().trim();
-      const existing=await DB.userGet(email); if(existing)throw new Error('An account with this email already exists on this device.');
+    async registerLocal(data){ const accountName=data.name.trim().toLowerCase();
+      const existing=await DB.userGet(accountName); if(existing)throw new Error('An account with this name already exists on this device.');
       const id=uuid(),salt=uuid();const hash=await hashPw(data.password,salt);
-      await DB.userPut({email,id,salt,hash,created_at:nowISO()});
+      await DB.userPut({email:accountName,id,salt,hash,created_at:nowISO()});
       await hydrate(id,'local');
-      const profile={id,user_id:id,name:data.name,university:data.university,degree:data.degree,semester:data.semester,learning_style:data.learning_style,avatar_url:null,demo:false,created_at:nowISO(),updated_at:nowISO()};
+      const profile={id,user_id:id,name:data.name.trim(),university:'',degree:'BS Computer Science',semester:1,learning_style:'Visual',avatar_url:null,demo:false,created_at:nowISO(),updated_at:nowISO()};
       const settings={id,user_id:id,...DEFAULT_SETTINGS,created_at:nowISO(),updated_at:nowISO()};
       cache.profiles=[profile];cache.user_settings=[settings];
       await DB.putRows([wrap('profiles',profile),wrap('user_settings',settings)]);
-      await DB.kvSet('session',{uid:id,email,engine:'local'});emit('*');return{uid:id,email};},
-    async loginLocal(email,password){ email=email.toLowerCase().trim();
-      const u=await DB.userGet(email); if(!u)throw new Error('No account found for this email on this device.');
+      await DB.kvSet('session',{uid:id,name:accountName,engine:'local'});emit('*');return{uid:id,name:accountName};},
+    async loginLocal(name,password){ const accountName=name.trim().toLowerCase();
+      const u=await DB.userGet(accountName); if(!u)throw new Error('No account found for this name on this device.');
       const hash=await hashPw(password,u.salt); if(hash!==u.hash)throw new Error('Incorrect password. Try again or reset it.');
-      await hydrate(u.id,'local');await DB.kvSet('session',{uid:u.id,email,engine:'local'});emit('*');return{uid:u.id,email};},
-    async requestReset(email){ email=email.toLowerCase().trim();const u=await DB.userGet(email);
-      if(!u)throw new Error('No account found for this email on this device.');
+      await hydrate(u.id,'local');await DB.kvSet('session',{uid:u.id,name:accountName,engine:'local'});emit('*');return{uid:u.id,name:accountName};},
+    async requestReset(name){ const accountName=name.trim().toLowerCase();const u=await DB.userGet(accountName);
+      if(!u)throw new Error('No account found for this name on this device.');
       const code=String(Math.floor(100000+Math.random()*900000));u.reset={code,exp:Date.now()+15*60000};await DB.userPut(u);return code;},
-    async resetPassword(email,code,password){ email=email.toLowerCase().trim();const u=await DB.userGet(email);
+    async resetPassword(name,code,password){ const accountName=name.trim().toLowerCase();const u=await DB.userGet(accountName);
       if(!u||!u.reset||u.reset.code!==code.trim()||u.reset.exp<Date.now())throw new Error('Invalid or expired reset code.');
       u.salt=uuid();u.hash=await hashPw(password,u.salt);delete u.reset;await DB.userPut(u);},
     async signOut(){ const wasCloud=engine==='cloud',me=uid;
@@ -1521,7 +1501,7 @@ function SyncPill(){
     <button onClick={()=>setOpen(o=>!o)} className="sm:hidden p-2 rounded-xl text-mut" aria-label="Sync status"><span className="w-2.5 h-2.5 rounded-full block pulse-dot" style={{background:PALETTE[color]}}/></button>
     {open&&<div className="absolute right-0 top-full mt-2 w-72 card p-4 pop-in z-[45]">
       <div className="flex items-center gap-2 mb-2"><Icon name={cloud?'cloud':'database'} size={16} className="text-violet"/><span className="font-display font-semibold text-sm">{cloud?'Cloud account sync':'On-device vault'}</span></div>
-      <p className="text-xs text-mut mb-3">{cloud?'Every chat, quiz and deadline is saved to your account; changes reach your other devices in about a second. Offline writes queue and flush on reconnect.':'Data lives in this browser\u2019s IndexedDB vault and syncs live across tabs. Sign in with an account to save it in the cloud.'}</p>
+      <p className="text-xs text-mut mb-3">{cloud?'Every chat, quiz and deadline is saved to your account; changes reach your other devices in about a second. Offline writes queue and flush on reconnect.':'Data lives in this browser\u2019s IndexedDB vault and syncs live across tabs. Device-only accounts do not sync across devices.'}</p>
       <div className="space-y-1.5 text-xs mb-3">
         <div className="flex justify-between"><span className="text-mut">Engine</span><span className="font-semibold">{cloud?'Supabase + Realtime':'IndexedDB + BroadcastChannel'}</span></div>
         <div className="flex justify-between"><span className="text-mut">Connection</span><span className="font-semibold" style={{color:off?'var(--amber-t)':'var(--mint-t)'}}>{off?'Offline':'Online'}</span></div>
@@ -3014,7 +2994,7 @@ function ProfilePage(){
     img.src=url;};
   const totalMin=activity.reduce((a,x)=>a+(x.minutes||0),0);
   return <div className="max-w-3xl">
-    <PageHead title="Profile" sub="Synced to your account on every device"/>
+    <PageHead title="Profile" sub={store.engine==='cloud'?'Synced to your account on every device':'Saved in this browser on this device'}/>
     <div className="card p-6 mb-4">
       <div className="flex items-center gap-5 flex-wrap">
         <div className="relative">
@@ -3170,7 +3150,7 @@ function SettingsPage(){
         <Slider label="Voice pitch" value={settings.tts_pitch} min={0.5} max={2} step={0.1} onChange={v=>updateSettings({tts_pitch:v})} fmt={v=>v.toFixed(1)}/>
       </div>
     </Section>
-    <Section icon="key" title="Gemini AI · your own API key" sub="Every account uses its own free Gemini key. It is checked with Google, encrypted on the server (AES-256-GCM) and never sent back to the browser." innerRef={geminiRef}>
+    <Section icon="key" title="Gemini AI · your own API key" sub="Cloud accounts can use a Gemini key verified with Google and encrypted on the server. Device-only accounts use the offline engine." innerRef={geminiRef}>
       {store.engine==='cloud'
         ?<div className="space-y-3">
           <div className="rounded-xl border border-line bg-surface2 p-4 flex items-center gap-3 flex-wrap">
@@ -3187,9 +3167,8 @@ function SettingsPage(){
         </div>
         :store.hosted
         ?<div className="rounded-xl border border-line bg-surface2 p-4">
-          <p className="text-sm text-mut mb-3">You’re in the demo workspace. It lives only in this browser and uses the offline engine. Create a free account to save your chats in the cloud and use Gemini with your own key.</p>
-          <Btn variant="g" icon="userPlus" onClick={async()=>{await signOut();nav('/register');}}>Create a free account</Btn></div>
-        :<p className="text-sm text-mut">Accounts, cloud-saved chats and Gemini are available on the deployed site. This copy is running from a file, so everything stays in this browser.</p>}
+          <p className="text-sm text-mut">This account is stored only on this device and uses the offline engine. Gemini keys and cloud sync are not available for device-only accounts.</p></div>
+        :<p className="text-sm text-mut">This account and its data stay in this browser. The offline AI engine is available without a Google key.</p>}
     </Section>
     <Section icon="cloud" title="Sync" sub={store.engine==='cloud'?'Your account lives in the cloud: every chat, quiz and deadline is saved and follows you to any device.':'This workspace lives only in this browser (IndexedDB) and syncs across tabs.'}>
       <div className="rounded-xl border border-line bg-surface2 p-4 space-y-1.5 text-xs">
@@ -3248,19 +3227,19 @@ function AuthFrame({children,title,sub,wide}){
 }
 function LoginPage(){
   const{nav,toast,afterAuth}=useApp();
-  const[form,setForm]=useState({email:'',password:''});const[show,setShow]=useState(false);const[err,setErr]=useState({});const[busy,setBusy]=useState(false);const[demoBusy,setDemoBusy]=useState(false);
+  const[form,setForm]=useState({name:'',password:''});const[show,setShow]=useState(false);const[err,setErr]=useState({});const[busy,setBusy]=useState(false);const[demoBusy,setDemoBusy]=useState(false);
   const submit=async(e)=>{e&&e.preventDefault();const errs={};
-    if(!/^\S+@\S+\.\S+$/.test(form.email))errs.email='Enter a valid email.';if(!form.password)errs.password='Enter your password.';
+    if(!form.name.trim())errs.name='Enter your name.';if(!form.password)errs.password='Enter your password.';
     if(Object.keys(errs).length){setErr(errs);return;}
     setBusy(true);setErr({});
-    try{const sess=store.hosted?await store.hostedSignIn(form.email,form.password):await store.loginLocal(form.email,form.password);afterAuth(sess);toast('Welcome back!','success');
+    try{const sess=await store.loginLocal(form.name,form.password);afterAuth(sess);toast('Welcome back!','success');
 }
     catch(ex){setErr({password:ex.message});}
     setBusy(false);};
   const demo=async()=>{setDemoBusy(true);try{const sess=await createDemoSession();afterAuth(sess);toast('Demo workspace ready — Ayesha\'s 6 weeks of study data.','success');}catch(ex){toast('Demo failed: '+ex.message,'error');}setDemoBusy(false);};
-  return <AuthFrame title="Welcome back" sub="Sign in to your workspace — it's waiting on every device.">
+  return <AuthFrame title="Welcome back" sub="Sign in to the workspace saved on this device.">
     <form onSubmit={submit} className="space-y-4">
-      <Field label="Email" error={err.email}><input className={cls('inp',err.email&&'inp-err')} type="email" value={form.email} onChange={e=>setForm(f=>({...f,email:e.target.value}))} placeholder="you@university.edu" autoFocus/></Field>
+      <Field label="Name" error={err.name}><input className={cls('inp',err.name&&'inp-err')} value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))} placeholder="Your name" autoComplete="username" autoFocus/></Field>
       <Field label="Password" error={err.password}><div className="relative">
         <input className={cls('inp !pr-10',err.password&&'inp-err')} type={show?'text':'password'} value={form.password} onChange={e=>setForm(f=>({...f,password:e.target.value}))} placeholder="••••••••"/>
         <button type="button" className="absolute right-3 top-1/2 -translate-y-1/2 text-mut hover:text-ink" onClick={()=>setShow(s=>!s)} aria-label="Toggle password visibility"><Icon name={show?'eyeOff':'eye'} size={15}/></button></div></Field>
@@ -3275,62 +3254,21 @@ function LoginPage(){
 }
 function RegisterPage(){
   const{nav,toast,afterAuth}=useApp();
-  const[form,setForm]=useState({name:'',email:'',password:'',confirm:'',university:'',degree:'BS Computer Science',semester:1,learning_style:'Visual',gemini_key:'',skipKey:false});
-  const[err,setErr]=useState({});const[busy,setBusy]=useState(false);const[sent,setSent]=useState(null);const[showKey,setShowKey]=useState(false);
-  const strength=form.password.length>=12&&/\d/.test(form.password)&&/[A-Z]/.test(form.password)?3:form.password.length>=8?2:form.password.length>0?1:0;
+  const[form,setForm]=useState({name:'',password:''});
+  const[err,setErr]=useState({});const[busy,setBusy]=useState(false);
   const submit=async(e)=>{e.preventDefault();const errs={};
     if(!form.name.trim())errs.name='Your name, please.';
-    if(!/^\S+@\S+\.\S+$/.test(form.email))errs.email='Enter a valid email.';
     if(form.password.length<8)errs.password='At least 8 characters.';
-    if(form.confirm!==form.password)errs.confirm='Passwords do not match.';
-    if(!form.university.trim())errs.university='Where do you study?';
-    if(store.hosted&&!form.skipKey&&!/^[0-9A-Za-z][0-9A-Za-z_.\-]{19,199}$/.test(form.gemini_key.trim()))errs.gemini_key='Paste your Gemini key (copy the whole thing), or choose "add it later".';
     if(Object.keys(errs).length){setErr(errs);return;}
     setBusy(true);setErr({});
     try{
-      if(store.hosted){const res=await store.hostedSignUp({...form,gemini_key:form.skipKey?'':form.gemini_key.trim()});
-        if(res.confirmEmail){setSent(res.email);setBusy(false);return;}
-        afterAuth(res);toast('Account created — your chats now save to your account.','success');
-        if(res.keyError)toast('Account ready, but the Gemini key was not saved: '+res.keyError+' Add it in Settings.','warn');}
-      else{const sess=await store.registerLocal(form);afterAuth(sess);toast('Account created — your workspace starts fresh. Follow the checklist!','success');}}
-    catch(ex){setErr({email:ex.message||'Could not create the account.'});}
+      const sess=await store.registerLocal(form);afterAuth(sess);toast('Account created on this device.','success');}
+    catch(ex){setErr({name:ex.message||'Could not create the account.'});}
     setBusy(false);};
-  if(sent)return <AuthFrame title="Check your inbox" sub={'We sent a confirmation link to '+sent+'.'}>
-    <div className="space-y-4 text-sm text-mut">
-      <p>Open the link to confirm your email, then sign in. For your security your Gemini key was not stored anywhere yet — after signing in, paste it once in Settings → Gemini AI (the assistant will remind you).</p>
-      <Btn variant="p" size="lg" icon="login" className="w-full" onClick={()=>nav('/login')}>Go to sign in</Btn></div>
-  </AuthFrame>;
-  return <AuthFrame title="Create your account" sub="Fresh workspace, onboarding checklist, and the full offline library from second one." wide>
+  return <AuthFrame title="Create your account" sub="Your account stays on this device. Choose a name not already used here and a password.">
     <form onSubmit={submit} className="space-y-4">
-      <div className="grid sm:grid-cols-2 gap-4">
-        <Field label="Full name" error={err.name}><input className={cls('inp',err.name&&'inp-err')} value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))} placeholder="Ayesha Khan" autoFocus/></Field>
-        <Field label="Email" error={err.email}><input className={cls('inp',err.email&&'inp-err')} type="email" value={form.email} onChange={e=>setForm(f=>({...f,email:e.target.value}))} placeholder="you@university.edu"/></Field>
-        <Field label="Password" error={err.password}><input className={cls('inp',err.password&&'inp-err')} type="password" value={form.password} onChange={e=>setForm(f=>({...f,password:e.target.value}))} placeholder="8+ characters"/>
-          <div className="flex gap-1 mt-1.5">{[1,2,3].map(i=><div key={i} className="h-1 flex-1 rounded-full transition-colors" style={{background:strength>=i?PALETTE[strength===3?'mint':strength===2?'amber':'coral']:'var(--surface2)'}}/>)}</div></Field>
-        <Field label="Confirm password" error={err.confirm}><input className={cls('inp',err.confirm&&'inp-err')} type="password" value={form.confirm} onChange={e=>setForm(f=>({...f,confirm:e.target.value}))} placeholder="Repeat it"/></Field>
-        <Field label="University" error={err.university}><input className={cls('inp',err.university&&'inp-err')} value={form.university} onChange={e=>setForm(f=>({...f,university:e.target.value}))} placeholder="NED University…"/></Field>
-        <Field label="Degree"><select className="inp" value={form.degree} onChange={e=>setForm(f=>({...f,degree:e.target.value}))}>
-          {['BS Computer Science','BS Software Engineering','BS Mathematics','BS Physics','BS Electrical Engineering','BBA','Other'].map(d=><option key={d}>{d}</option>)}</select></Field>
-      </div>
-      <div className="grid sm:grid-cols-2 gap-4">
-        <Field label="Semester"><div className="flex items-center gap-3">
-          <Btn type="button" variant="s" icon="minus" onClick={()=>setForm(f=>({...f,semester:clamp(f.semester-1,1,12)}))} aria-label="Decrease"/>
-          <span className="font-display font-bold text-xl w-8 text-center">{form.semester}</span>
-          <Btn type="button" variant="s" icon="plus" onClick={()=>setForm(f=>({...f,semester:clamp(f.semester+1,1,12)}))} aria-label="Increase"/></div></Field>
-        <Field label="Learning style"><div className="grid grid-cols-4 gap-1.5">
-          {[{v:'Visual',icon:'eye'},{v:'Auditory',icon:'headphones'},{v:'Reading',icon:'bookOpen'},{v:'Kinesthetic',icon:'move'}].map(s=>
-            <button type="button" key={s.v} title={s.v} onClick={()=>setForm(f=>({...f,learning_style:s.v}))} className={cls('flex flex-col items-center gap-1 py-2 rounded-xl border text-[9px] font-semibold transition-all focus-ring',form.learning_style===s.v?'border-violet bg-violet/12 text-violet':'border-line text-mut')}>
-              <Icon name={s.icon} size={15}/>{s.v.slice(0,6)}</button>)}</div></Field>
-      </div>
-      {store.hosted&&<div className="rounded-xl border border-line bg-surface2 p-4">
-        <Field label="Your Gemini API key" error={err.gemini_key} hint="Free at aistudio.google.com/apikey. Checked with Google, stored encrypted, used only for your own chats.">
-          {form.skipKey
-            ?<div className="flex items-center gap-2 text-xs text-mut py-2"><Icon name="info" size={13}/>You can add it later in Settings — the offline engine answers until then.<button type="button" className="font-semibold text-violet hover:underline ml-auto" onClick={()=>setForm(f=>({...f,skipKey:false}))}>Add it now</button></div>
-            :<><div className="relative"><input className={cls('inp !pr-10 font-mono',err.gemini_key&&'inp-err')} type={showKey?'text':'password'} autoComplete="off" spellCheck={false} value={form.gemini_key} onChange={e=>setForm(f=>({...f,gemini_key:e.target.value}))} placeholder="Paste your Gemini key"/>
-              <button type="button" className="absolute right-3 top-1/2 -translate-y-1/2 text-mut hover:text-ink" onClick={()=>setShowKey(s=>!s)} aria-label="Toggle key visibility"><Icon name={showKey?'eyeOff':'eye'} size={15}/></button></div>
-              <div className="flex items-center gap-3 mt-1.5 text-[11px]"><a className="font-semibold text-violet hover:underline flex items-center gap-1" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a free key<Icon name="external" size={10}/></a>
-                <button type="button" className="text-mut hover:text-ink ml-auto" onClick={()=>{setForm(f=>({...f,skipKey:true,gemini_key:''}));setErr(e=>({...e,gemini_key:undefined}));}}>I’ll add it later</button></div></>}
-        </Field></div>}
+      <Field label="Name" error={err.name}><input className={cls('inp',err.name&&'inp-err')} value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))} placeholder="Your name" autoComplete="name" autoFocus/></Field>
+      <Field label="Password" error={err.password}><input className={cls('inp',err.password&&'inp-err')} type="password" value={form.password} onChange={e=>setForm(f=>({...f,password:e.target.value}))} placeholder="At least 8 characters" autoComplete="new-password"/></Field>
       <Btn variant="g" size="lg" icon="userPlus" className="w-full" loading={busy} type="submit">Create account</Btn>
       <p className="text-sm text-mut text-center">Already registered? <button type="button" className="font-semibold text-violet hover:underline" onClick={()=>nav('/login')}>Sign in</button></p>
     </form>
@@ -3338,72 +3276,48 @@ function RegisterPage(){
 }
 function ForgotPage(){
   const{nav,toast}=useApp();
-  const[email,setEmail]=useState('');const[err,setErr]=useState('');const[busy,setBusy]=useState(false);const[code,setCode]=useState(null);const[mailed,setMailed]=useState(false);
+  const[name,setName]=useState('');const[err,setErr]=useState('');const[busy,setBusy]=useState(false);const[code,setCode]=useState(null);
   const submit=async(e)=>{e.preventDefault();
-    if(!/^\S+@\S+\.\S+$/.test(email)){setErr('Enter a valid email.');return;}
+    if(!name.trim()){setErr('Enter the name for your account.');return;}
     setBusy(true);setErr('');
-    if(store.hosted){try{await store.hostedReset(email);setMailed(true);}catch(ex){setErr(ex.message);}setBusy(false);return;}
-    try{const c=await store.requestReset(email);setCode(c);}catch(ex){setErr(ex.message);}
+    try{const c=await store.requestReset(name);setCode(c);}catch(ex){setErr(ex.message);}
     setBusy(false);};
-  if(mailed)return <AuthFrame title="Check your inbox" sub={'If an account exists for '+email+', a reset link is on its way.'}>
-    <p className="text-sm text-mut mb-4">Open the link in this browser to choose a new password.</p>
-    <Btn variant="s" size="lg" icon="login" className="w-full" onClick={()=>nav('/login')}>Back to sign in</Btn></AuthFrame>;
   return <AuthFrame title="Reset your password" sub="We'll get you back into your workspace.">
     {code
       ?<div className="space-y-4">
         <div className="rounded-xl border p-4" style={{borderColor:hexA(PALETTE.mint,0.4),background:hexA(PALETTE.mint,0.07)}}>
           <div className="flex items-center gap-2 text-sm font-semibold mb-1" style={{color:'var(--mint-t)'}}><Icon name="key" size={15}/>Your reset code</div>
-          <p className="text-xs text-mut mb-2">Local mode has no email service, so the code is shown here honestly. With Supabase connected, a real reset email is sent instead.</p>
+          <p className="text-xs text-mut mb-2">This account is stored on this device, so the reset code is shown here. It expires in 15 minutes.</p>
           <div className="flex items-center gap-2"><span className="font-mono font-bold text-2xl tracking-[0.3em]">{code}</span>
             <Btn size="sm" variant="s" icon="copy" onClick={()=>{navigator.clipboard?.writeText(code);toast('Code copied.','success');}}>Copy</Btn></div>
-          <p className="text-[10px] text-mut mt-2">Expires in 15 minutes.</p></div>
-        <Btn variant="p" size="lg" icon="arrowR" className="w-full" onClick={()=>nav('/reset',{email,code})}>Continue to reset</Btn>
+        </div>
+        <Btn variant="p" size="lg" icon="arrowR" className="w-full" onClick={()=>nav('/reset',{name,code})}>Continue to reset</Btn>
       </div>
       :<form onSubmit={submit} className="space-y-4">
-        <Field label="Account email" error={err}><input className={cls('inp',err&&'inp-err')} type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@university.edu" autoFocus/></Field>
-        <Btn variant="p" size="lg" icon="mail" className="w-full" loading={busy} type="submit">Send reset {store.hosted?'email':'code'}</Btn>
+        <Field label="Account name" error={err}><input className={cls('inp',err&&'inp-err')} value={name} onChange={e=>setName(e.target.value)} placeholder="Your name" autoComplete="username" autoFocus/></Field>
+        <Btn variant="p" size="lg" icon="key" className="w-full" loading={busy} type="submit">Show reset code</Btn>
         <p className="text-sm text-mut text-center"><button type="button" className="font-semibold text-violet hover:underline" onClick={()=>nav('/login')}>Back to sign in</button></p>
       </form>}
   </AuthFrame>;
 }
-function HostedResetPage(){
-  const{nav,toast,session}=useApp();
-  const[form,setForm]=useState({password:'',confirm:''});const[err,setErr]=useState({});const[busy,setBusy]=useState(false);
-  if(!session||store.engine!=='cloud')return <AuthFrame title="Link expired" sub="This reset link has expired or was opened in a different browser.">
-    <Btn variant="p" size="lg" icon="mail" className="w-full" onClick={()=>nav('/forgot')}>Send a new link</Btn></AuthFrame>;
-  const submit=async(e)=>{e.preventDefault();const errs={};
-    if(form.password.length<8)errs.password='At least 8 characters.';
-    if(form.confirm!==form.password)errs.confirm='Passwords do not match.';
-    if(Object.keys(errs).length){setErr(errs);return;}
-    setBusy(true);
-    try{await store.hostedUpdatePassword(form.password);toast('Password updated.','success');nav('/app/dashboard');}
-    catch(ex){setErr({password:ex.message});}
-    setBusy(false);};
-  return <AuthFrame title="Choose a new password" sub={'For '+session.email}>
-    <form onSubmit={submit} className="space-y-4">
-      <Field label="New password" error={err.password}><input className={cls('inp',err.password&&'inp-err')} type="password" value={form.password} onChange={e=>setForm(f=>({...f,password:e.target.value}))} autoFocus/></Field>
-      <Field label="Confirm new password" error={err.confirm}><input className={cls('inp',err.confirm&&'inp-err')} type="password" value={form.confirm} onChange={e=>setForm(f=>({...f,confirm:e.target.value}))}/></Field>
-      <Btn variant="p" size="lg" icon="key" className="w-full" loading={busy} type="submit">Update password</Btn>
-    </form></AuthFrame>;
-}
-function ResetPage(){return store.hosted?<HostedResetPage/>:<LocalResetPage/>;}
+function ResetPage(){return <LocalResetPage/>;}
 function LocalResetPage(){
   const{nav,toast,intent,clearIntent}=useApp();
-  const[form,setForm]=useState({email:'',code:'',password:'',confirm:''});const[err,setErr]=useState({});const[busy,setBusy]=useState(false);
-  useEffect(()=>{if(intent?.email){setForm(f=>({...f,email:intent.email,code:intent.code||''}));clearIntent();}},[intent]);
+  const[form,setForm]=useState({name:'',code:'',password:'',confirm:''});const[err,setErr]=useState({});const[busy,setBusy]=useState(false);
+  useEffect(()=>{if(intent?.name){setForm(f=>({...f,name:intent.name,code:intent.code||''}));clearIntent();}},[intent]);
   const submit=async(e)=>{e.preventDefault();const errs={};
-    if(!/^\S+@\S+\.\S+$/.test(form.email))errs.email='Valid email required.';
+    if(!form.name.trim())errs.name='Account name required.';
     if(!/^\d{6}$/.test(form.code.trim()))errs.code='6-digit code from the previous step.';
     if(form.password.length<8)errs.password='At least 8 characters.';
     if(form.confirm!==form.password)errs.confirm='Passwords do not match.';
     if(Object.keys(errs).length){setErr(errs);return;}
     setBusy(true);
-    try{await store.resetPassword(form.email,form.code,form.password);toast('Password updated — sign in with the new one.','success');nav('/login');}
+    try{await store.resetPassword(form.name,form.code,form.password);toast('Password updated — sign in with the new one.','success');nav('/login');}
     catch(ex){setErr({code:ex.message});}
     setBusy(false);};
   return <AuthFrame title="Choose a new password" sub="Enter the code you received and your new password.">
     <form onSubmit={submit} className="space-y-4">
-      <Field label="Email" error={err.email}><input className={cls('inp',err.email&&'inp-err')} type="email" value={form.email} onChange={e=>setForm(f=>({...f,email:e.target.value}))}/></Field>
+      <Field label="Account name" error={err.name}><input className={cls('inp',err.name&&'inp-err')} value={form.name} onChange={e=>setForm(f=>({...f,name:e.target.value}))} autoComplete="username"/></Field>
       <Field label="Reset code" error={err.code}><input className={cls('inp font-mono tracking-widest',err.code&&'inp-err')} value={form.code} onChange={e=>setForm(f=>({...f,code:e.target.value}))} placeholder="000000" maxLength={6}/></Field>
       <Field label="New password" error={err.password}><input className={cls('inp',err.password&&'inp-err')} type="password" value={form.password} onChange={e=>setForm(f=>({...f,password:e.target.value}))}/></Field>
       <Field label="Confirm new password" error={err.confirm}><input className={cls('inp',err.confirm&&'inp-err')} type="password" value={form.confirm} onChange={e=>setForm(f=>({...f,confirm:e.target.value}))}/></Field>
@@ -3440,11 +3354,11 @@ function LandingPage(){
     {icon:'wifiOff',color:'lime',title:'Offline-First Library',body:'17 real topics, 102 real questions, worked examples and common mistakes — everything works before any API key exists.'},
   ];
   const FAQ=[
-    {q:'Is my data really synced across devices?',a:'Yes. Create an account and every chat, quiz attempt, deadline and mind map is saved to the cloud (Postgres with Row Level Security). Sign in on another device and it is all there; open devices update in about a second. The one-click demo stays in your browser only.'},
-    {q:'Is the AI free?',a:'Yes. Each student brings their own free Gemini API key from aistudio.google.com (no card required) when creating an account. It is verified with Google, encrypted on the server with AES-256-GCM, and never sent back to the browser. Without a key, the labeled local engine keeps everything working.'},
+    {q:'Is my data really synced across devices?',a:'New accounts are stored only in this browser and do not sync across devices. Use the app export and import options to move data. Existing cloud sessions continue to sync their saved data.'},
+    {q:'Is the AI free?',a:'Yes. The built-in offline engine works without an API key or Google account. Device-only accounts use this offline engine.'},
     {q:'What happens when the backend is down?',a:'Nothing breaks. Quizzes, deadlines, mind maps, documents, progress and analytics run on-device; AI features fall back to the 17-topic local library and clearly say "Local engine". Offline writes queue and flush on reconnect.'},
     {q:'Which files can I upload?',a:'PDF, TXT and Markdown up to 10 MB. Text is extracted per page, split into ~900-character chunks with page numbers, and retrieved before answering — with honest refusals when your document doesn\u2019t cover the question.'},
-    {q:'Is my data private?',a:'Every table has RLS policies keyed to auth.uid() = user_id — a second account sees none of your rows. The documents bucket is owner-only; avatars are public-read, owner-write. Sign-out clears caches and channels.'},
+    {q:'Is my data private?',a:'New accounts and their data are stored in this browser only. Existing cloud accounts use database row-level security. The one-click demo stays in this browser.'},
   ];
   const loop=[{icon:'bookOpen',label:'Learn',color:'violet',body:'Explanation at your level, key points, worked example, real-world use.'},{icon:'cap',label:'Quiz',color:'cyan',body:'5 questions: MCQ, True/False, short answer — with instant feedback.'},{icon:'wand',label:'Improve',color:'magenta',body:'Wrong answers explained, weak concepts logged, a repair plan generated.'}];
   return <div ref={rootRef} className="landing h-full overflow-y-auto overflow-x-hidden">
