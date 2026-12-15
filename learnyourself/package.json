@@ -1,0 +1,11 @@
+{
+  "name": "learnyourself",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "LearnYourself — intelligent academic workspace. Static app + Vercel API functions + Supabase.",
+  "engines": { "node": "22.x" },
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}
