@@ -26,7 +26,7 @@ export default route(['GET', 'POST', 'DELETE'], async (req, res) => {
   rateLimit('key:' + user.id, 8);
   const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
   if (!looksLikeGeminiKey(apiKey)) {
-    throw httpError(400, 'key-format', { detail: 'That does not look like a Gemini API key (they start with "AIza").' });
+    throw httpError(400, 'key-format', { detail: 'That does not look like a Gemini API key (copy the whole key from aistudio.google.com/apikey).' });
   }
   await validateKey(apiKey);
   const enc = encryptKey(apiKey, user.id);
