@@ -1043,7 +1043,7 @@ const store=(()=>{
   return{
     get ready(){return ready;},get uid(){return uid;},get engine(){return engine;},get online(){return online;},
     get outboxCount(){return outbox.length;},get lastSync(){return lastSync;},get sb(){return sb;},get cloudSession(){return cloudSession;},
-    get hosted(){return !!hosted;},get recovery(){return recovery;},get keyInfo(){return keyInfo;},
+    get hosted(){return !!hosted;},get geminiModel(){return hosted&&hosted.model||'gemini-2.5-flash';},get recovery(){return recovery;},get keyInfo(){return keyInfo;},
     clearRecovery(){recovery=false;},
     sub:(t,fn)=>{if(!subs.has(t))subs.set(t,new Set());subs.get(t).add(fn);return()=>subs.get(t).delete(fn);},
     list:(t)=>(cache[t]||[]).slice(),
@@ -1061,16 +1061,40 @@ const store=(()=>{
       if(sess&&sess.engine==='cloud')await DB.kvDel('session');
       ready=true;emit('*');return null;},
     async accessToken(){ if(!client)return null;const{data}=await client.auth.getSession();return data.session?data.session.access_token:null;},
-    /* ---- the user's own Gemini key (stored encrypted by /api/key, never readable from the browser) ---- */
-    async keyStatus(force){ if(engine!=='cloud'||!client)return null; if(keyInfo&&!force)return keyInfo;
+    /* Local keys stay in this browser's IndexedDB; cloud keys stay encrypted on the server. */
+    async keyStatus(force){
+      if(engine==='local'&&uid){
+        if(keyInfo&&!force)return keyInfo;
+        const key=await DB.kvGet('gemini-key-'+uid);
+        keyInfo=key?{hasKey:true,hint:'••••'+key.slice(-4),updatedAt:null}:{hasKey:false,hint:null,updatedAt:null};
+        emit('*');return keyInfo;
+      }
+      if(engine!=='cloud'||!client)return null;
+      if(keyInfo&&!force)return keyInfo;
       keyInfo=await api('/api/key');emit('*');return keyInfo;},
-    async saveGeminiKey(k){ keyInfo=await api('/api/key',{method:'POST',body:JSON.stringify({apiKey:k.trim()})});emit('*');return keyInfo;},
-    async deleteGeminiKey(){ keyInfo=await api('/api/key',{method:'DELETE'});emit('*');return keyInfo;},
+    async localGeminiKey(){ if(engine!=='local'||!uid)return null;return DB.kvGet('gemini-key-'+uid);},
+    async saveGeminiKey(k){
+      if(engine==='local'){
+        if(!uid)throw new Error('Sign in before saving a Gemini key.');
+        const{validateKey}=await import('/vendor/gemini-client.js');
+        await validateKey(k.trim());
+        await DB.kvSet('gemini-key-'+uid,k.trim());
+        keyInfo={hasKey:true,hint:'••••'+k.trim().slice(-4),updatedAt:nowISO()};emit('*');return keyInfo;
+      }
+      keyInfo=await api('/api/key',{method:'POST',body:JSON.stringify({apiKey:k.trim()})});emit('*');return keyInfo;},
+    async deleteGeminiKey(){
+      if(engine==='local'){
+        if(!uid)throw new Error('Sign in before removing a Gemini key.');
+        await DB.kvDel('gemini-key-'+uid);
+        keyInfo={hasKey:false,hint:null,updatedAt:null};emit('*');return keyInfo;
+      }
+      keyInfo=await api('/api/key',{method:'DELETE'});emit('*');return keyInfo;},
     api,
     /* ---- local (on-device) accounts: used for the demo and when no server is configured ---- */
     async registerLocal(data){ const accountName=data.name.trim().toLowerCase();
       const existing=await DB.userGet(accountName); if(existing)throw new Error('An account with this name already exists on this device.');
       const id=uuid(),salt=uuid();const hash=await hashPw(data.password,salt);
+      keyInfo=null;
       await DB.userPut({email:accountName,id,salt,hash,created_at:nowISO()});
       await hydrate(id,'local');
       const profile={id,user_id:id,name:data.name.trim(),university:'',degree:'BS Computer Science',semester:1,learning_style:'Visual',avatar_url:null,demo:false,created_at:nowISO(),updated_at:nowISO()};
@@ -1081,6 +1105,7 @@ const store=(()=>{
     async loginLocal(name,password){ const accountName=name.trim().toLowerCase();
       const u=await DB.userGet(accountName); if(!u)throw new Error('No account found for this name on this device.');
       const hash=await hashPw(password,u.salt); if(hash!==u.hash)throw new Error('Incorrect password. Try again or reset it.');
+      keyInfo=null;
       await hydrate(u.id,'local');await DB.kvSet('session',{uid:u.id,name:accountName,engine:'local'});emit('*');return{uid:u.id,name:accountName};},
     async requestReset(name){ const accountName=name.trim().toLowerCase();const u=await DB.userGet(accountName);
       if(!u)throw new Error('No account found for this name on this device.');
@@ -1197,6 +1222,12 @@ async function createDemoSession(){
 /* ================= AI BRIDGE (Gemini with each user's own key via /api; honest local fallback) ================= */
 const AI={
   async call(path,body){
+    if(store.engine==='local'){
+      const key=await store.localGeminiKey();
+      if(!key)throw new Error('no-backend');
+      const{generate}=await import('/vendor/gemini-client.js');
+      return generate(key,body,{model:store.geminiModel});
+    }
     if(store.engine!=='cloud'||!store.hosted)throw new Error('no-backend');
     const token=await store.accessToken();if(!token)throw new Error('no-backend');
     const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),65000);
@@ -1242,7 +1273,7 @@ const AI={
       else content=topic.levels[useLv]+'\n\nKey points:\n'+topic.points.map(p=>'\u2022 '+p.h+' — '+p.d).join('\n')+'\n\nWorked example ('+topic.example.title+'):\n'+topic.example.steps.join('\n')+'\n\nReal-world use: '+topic.world+'\n\nWatch out: '+topic.mistake.wrong+' '+topic.mistake.fix;
       return{content,source:'local',citations:[],follow:topic.points.slice(0,3).map(p=>'Why does '+p.h.toLowerCase()+' matter?'),topicId:topic.id};
     }
-    return{content:"I'm the local engine — I run fully offline and I'm honest about my limits. Right now I can:\n\n\u2022 Explain any of the 17 built-in topics (Python, Calculus, Data Structures, Linear Algebra) at three levels\n\u2022 Answer questions grounded in a document you attach, with page citations\n\u2022 Generate quizzes and find mistakes in math steps or code\n\nFor open-ended questions like this one, sign in and add your free Gemini API key (Settings \u2192 Gemini AI) and Gemini will take over. Try one of the suggestions below meanwhile.",source:'local',citations:[],follow:['Explain the chain rule','What is Big-O?','How do linked lists work?','Explain eigenvalues simply']};
+    return{content:"I'm the local engine — I run fully offline and I'm honest about my limits. Right now I can:\n\n\u2022 Explain any of the 17 built-in topics (Python, Calculus, Data Structures, Linear Algebra) at three levels\n\u2022 Answer questions grounded in a document you attach, with page citations\n\u2022 Generate quizzes and find mistakes in math steps or code\n\nFor open-ended questions, add your own Gemini API key in Settings \u2192 Gemini AI to use Gemini. Try one of the suggestions below meanwhile.",source:'local',citations:[],follow:['Explain the chain rule','What is Big-O?','How do linked lists work?','Explain eigenvalues simply']};
   }
 };
 
@@ -2084,8 +2115,8 @@ function DeadlinesPage(){
 /* ================= AI ASSISTANT PAGE ================= */
 function AssistantPage(){
   const{toast,intent,clearIntent,settings,nav}=useApp();
-  const[,forceK]=useState(0);useEffect(()=>{const u=store.sub('*',()=>forceK(x=>x+1));if(store.engine==='cloud')store.keyStatus().catch(()=>{});return u;},[]);
-  const keyMissing=store.engine==='cloud'&&store.keyInfo&&!store.keyInfo.hasKey;
+  const[,forceK]=useState(0);useEffect(()=>{const u=store.sub('*',()=>forceK(x=>x+1));store.keyStatus().catch(()=>{});return u;},[]);
+  const keyMissing=!!store.keyInfo&&!store.keyInfo.hasKey;
   const convs=useRows('chat_conversations'),msgs=useRows('chat_messages'),docs=useRows('documents'),chunks=useRows('document_chunks');
   const[activeId,setActiveId]=useState(null);const[input,setInput]=useState('');const[busy,setBusy]=useState(false);
   const[level,setLevel]=useState(settings.level||1);const[attachOpen,setAttachOpen]=useState(false);const[listOpen,setListOpen]=useState(false);
@@ -2136,7 +2167,7 @@ function AssistantPage(){
   const activeDoc=active&&active.document_id?docs.find(d=>d.id===active.document_id):null;
   const ConvList=()=> <div className="space-y-1.5">
     <Btn variant="p" icon="plus" className="w-full mb-2" onClick={()=>newConv()}>New chat</Btn>
-    {convs.length===0&&<p className="text-xs text-mut text-center py-4">Saved conversations appear here — they reopen on any device.</p>}
+    {convs.length===0&&<p className="text-xs text-mut text-center py-4">{store.engine==='cloud'?'Saved conversations appear here — they reopen on any device.':'Saved conversations stay in this browser.'}</p>}
     {convs.slice().sort((a,b)=>b.updated_at.localeCompare(a.updated_at)).map(c=><div key={c.id} className={cls('group flex items-center gap-2 px-3 py-2.5 rounded-xl border cursor-pointer transition-colors',activeId===c.id?'border-violet bg-violet/10':'border-line hover:border-line2 bg-surface2')} onClick={()=>{setActiveId(c.id);setListOpen(false);}}>
       <Icon name="chat" size={13} className="text-mut shrink-0"/><div className="min-w-0 flex-1"><div className="text-xs font-semibold truncate">{c.title}</div><div className="text-[10px] text-mut">{fmtRel(c.updated_at)}{c.document_id?' · 📎 doc':''}</div></div>
       <button className="opacity-0 group-hover:opacity-100 text-mut hover:text-coral p-1 transition-opacity" aria-label="Delete conversation" onClick={e=>{e.stopPropagation();delConv(c);}}><Icon name="trash" size={12}/></button>
@@ -2149,7 +2180,7 @@ function AssistantPage(){
       <div className="px-4 py-3 border-b border-line flex items-center gap-2 flex-wrap shrink-0">
         <IBtn icon="panel" label="Conversations" className="md:hidden" onClick={()=>setListOpen(true)}/>
         <div className="min-w-0 flex-1"><div className="font-display font-semibold text-sm truncate">{active?active.title:'AI Study Assistant'}</div>
-          <div className="text-[10px] text-mut flex items-center gap-1.5">{store.engine==='cloud'?<><Icon name="cloud" size={10}/>Gemini · your own API key · chats saved to your account</>:<><Icon name="database" size={10}/>Local engine · 17 topics + your documents</>}</div></div>
+          <div className="text-[10px] text-mut flex items-center gap-1.5">{store.engine==='cloud'?<><Icon name="cloud" size={10}/>Gemini · your own API key · chats saved to your account</>:store.keyInfo?.hasKey?<><Icon name="sparkles" size={10}/>Gemini · your key stays on this device</>:<><Icon name="database" size={10}/>Local engine · 17 topics + your documents</>}</div></div>
         <select className="inp !w-auto !py-1.5 !text-xs" value={level} onChange={e=>{const v=parseInt(e.target.value);setLevel(v);if(active)store.update('chat_conversations',active.id,{level:v});}} aria-label="Explanation level">
           {LEVELS.map((l,i)=><option key={l} value={i}>{l}</option>)}</select>
         <div className="relative">
@@ -2166,7 +2197,7 @@ function AssistantPage(){
         {!active&&thread.length===0&&<div className="h-full flex flex-col items-center justify-center text-center py-8">
           <div className="w-16 h-16 rounded-3xl flex items-center justify-center mb-4 floaty" style={{background:'linear-gradient(135deg,'+hexA(PALETTE.violet,.25)+','+hexA(PALETTE.cyan,.18)+')',border:'1px solid '+hexA(PALETTE.violet,.35)}}><Icon name="sparkles" size={28} className="text-violet"/></div>
           <h3 className="font-display font-bold text-lg mb-1">Ask me anything you're studying</h3>
-          <p className="text-sm text-mut max-w-sm mb-5">Every message is saved to your workspace and syncs across devices. Attach a document for grounded, page-cited answers.</p>
+          <p className="text-sm text-mut max-w-sm mb-5">{store.engine==='cloud'?'Every message is saved to your workspace and syncs across devices.':'Messages are saved in this browser.'} Attach a document for grounded, page-cited answers.</p>
           <div className="flex flex-wrap gap-2 justify-center max-w-md">{['Explain the chain rule','What is Big-O?','How do linked lists work?','Explain eigenvalues simply'].map(s=><button key={s} onClick={()=>send(s)} className="px-3.5 py-2 rounded-full border border-line2 text-xs font-medium hover:bg-violet/10 hover:border-violet transition-colors focus-ring">{s}</button>)}</div>
         </div>}
         {thread.map(m=><div key={m.id} className={cls('flex',m.role==='user'?'justify-end':'justify-start')}>
@@ -3118,16 +3149,16 @@ function SettingsPage(){
     if(intent?.scroll==='diagnostics'){setTimeout(()=>diagRef.current?.scrollIntoView({behavior:'smooth'}),150);if(intent.run)runDiag();clearIntent();}},[intent]);
   const saveKey=async()=>{const k=keyInput.trim();setKeyErr('');
     if(!/^[0-9A-Za-z][0-9A-Za-z_.\-]{19,199}$/.test(k)){setKeyErr('That does not look like a Gemini key. Copy the whole key from aistudio.google.com/apikey (no spaces).');return;}
-    setKeyBusy(true);try{await store.saveGeminiKey(k);setKeyInput('');setShowKey(false);toast('Gemini key verified with Google and saved (encrypted).','success');}catch(e){setKeyErr(e.detail||e.message);}setKeyBusy(false);};
-  const removeKey=async()=>{setKeyBusy(true);setKeyErr('');try{await store.deleteGeminiKey();toast('Gemini key removed from your account.','info');}catch(e){setKeyErr(e.detail||e.message);}setKeyBusy(false);};
+    setKeyBusy(true);try{await store.saveGeminiKey(k);setKeyInput('');setShowKey(false);toast(store.engine==='cloud'?'Gemini key verified and saved encrypted on the server.':'Gemini key verified and saved on this device.','success');}catch(e){setKeyErr(e.detail||e.message);}setKeyBusy(false);};
+  const removeKey=async()=>{setKeyBusy(true);setKeyErr('');try{await store.deleteGeminiKey();toast(store.engine==='cloud'?'Gemini key removed from your account.':'Gemini key removed from this device.','info');}catch(e){setKeyErr(e.detail||e.message);}setKeyBusy(false);};
   const syncNow=async()=>{setSyncBusy(true);try{await store.flush();await store.cloudRefresh();toast('Synced with your account.','success');}catch(e){toast('Sync failed: '+(e.message||'network error'),'error');}setSyncBusy(false);};
   const ki=store.keyInfo;
   const exportJSON=()=>{const dump={exported_at:nowISO(),tables:Object.fromEntries(TABLES.map(t=>[t,store.list(t)]))};
     download('learnyourself-workspace.json',JSON.stringify(dump,null,2),'application/json');toast('Workspace exported as JSON.','success');};
   const Section=SettingsSection;
   return <div className="max-w-3xl">
-    <PageHead title="Settings" sub="Preferences save to your account and follow you across devices"/>
-    <Section icon="sun" title="Appearance" sub="Dark, light, or follow your system — stored in the database, not the browser.">
+    <PageHead title="Settings" sub={store.engine==='cloud'?'Preferences save to your account and follow you across devices':'Preferences and data are saved in this browser on this device'}/>
+    <Section icon="sun" title="Appearance" sub={store.engine==='cloud'?'Dark, light, or follow your system — stored in the database.':'Dark, light, or follow your system — stored in this browser.'}>
       <div className="grid grid-cols-3 gap-2 mb-4">
         {[{v:'dark',label:'Dark',icon:'moon',bg:'#0A0D1C',s:'#111527'},{v:'light',label:'Light',icon:'sun',bg:'#F4F5FC',s:'#FFFFFF'},{v:'system',label:'System',icon:'monitor',bg:'linear-gradient(120deg,#0A0D1C 50%,#F4F5FC 50%)',s:'#7C5CFF'}].map(t=>
           <button key={t.v} onClick={()=>updateSettings({theme:t.v})} className={cls('rounded-xl border p-3 transition-all focus-ring',settings.theme===t.v?'border-violet ring-2 ring-violet/30':'border-line hover:border-line2')}>
@@ -3150,7 +3181,7 @@ function SettingsPage(){
         <Slider label="Voice pitch" value={settings.tts_pitch} min={0.5} max={2} step={0.1} onChange={v=>updateSettings({tts_pitch:v})} fmt={v=>v.toFixed(1)}/>
       </div>
     </Section>
-    <Section icon="key" title="Gemini AI · your own API key" sub="Cloud accounts can use a Gemini key verified with Google and encrypted on the server. Device-only accounts use the offline engine." innerRef={geminiRef}>
+    <Section icon="key" title="Gemini AI · your own API key" sub={store.engine==='cloud'?'Cloud account keys are verified with Google and encrypted on the server.':'Your key is stored in this browser and sent directly to Google; it is not encrypted or synced.'} innerRef={geminiRef}>
       {store.engine==='cloud'
         ?<div className="space-y-3">
           <div className="rounded-xl border border-line bg-surface2 p-4 flex items-center gap-3 flex-wrap">
@@ -3165,10 +3196,20 @@ function SettingsPage(){
             {ki&&ki.hasKey&&<Btn variant="danger" icon="trash" loading={keyBusy} onClick={removeKey}>Remove key</Btn>}
             <a className="text-xs font-semibold text-violet hover:underline ml-auto flex items-center gap-1" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a free key<Icon name="external" size={11}/></a></div>
         </div>
-        :store.hosted
-        ?<div className="rounded-xl border border-line bg-surface2 p-4">
-          <p className="text-sm text-mut">This account is stored only on this device and uses the offline engine. Gemini keys and cloud sync are not available for device-only accounts.</p></div>
-        :<p className="text-sm text-mut">This account and its data stay in this browser. The offline AI engine is available without a Google key.</p>}
+        :<div className="space-y-3">
+          <div className="rounded-xl border border-line bg-surface2 p-4 flex items-center gap-3 flex-wrap">
+            {ki===null?<span className="text-xs text-mut flex items-center gap-1.5"><Icon name="loader" size={12} className="spin"/>Checking for a key…</span>
+            :ki.hasKey?<><Chip color="mint"><Icon name="checkCircle" size={11}/>Key saved on this device</Chip><span className="font-mono text-xs">{ki.hint}</span></>
+            :<><Chip color="amber"><Icon name="warn" size={11}/>No key yet</Chip><span className="text-xs text-mut">The offline engine answers until you add one.</span></>}
+          </div>
+          <Field label={ki&&ki.hasKey?'Replace your key':'Paste your Gemini API key'} error={keyErr} hint="Free from aistudio.google.com/apikey · no card needed">
+            <div className="relative"><input className={cls('inp !pr-10 font-mono',keyErr&&'inp-err')} type={showKey?'text':'password'} autoComplete="off" spellCheck={false} placeholder="Paste your Gemini key" value={keyInput} onChange={e=>setKeyInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();saveKey();}}}/>
+              <button type="button" className="absolute right-3 top-1/2 -translate-y-1/2 text-mut hover:text-ink" onClick={()=>setShowKey(s=>!s)} aria-label="Toggle key visibility"><Icon name={showKey?'eyeOff':'eye'} size={15}/></button></div></Field>
+          <p className="text-[11px] text-mut">The key is stored unencrypted in this browser and sent directly to Google for Gemini requests; it is not uploaded to LearnYourself or synced. Page scripts and anyone with access to this browser profile may be able to access it. Use a dedicated key restricted to the Gemini API and this site’s referrer. Google’s quota and billing rules apply.</p>
+          <div className="flex gap-2 flex-wrap items-center"><Btn variant="p" icon="shield" loading={keyBusy} onClick={saveKey} disabled={!keyInput.trim()}>Verify & save on device</Btn>
+            {ki&&ki.hasKey&&<Btn variant="danger" icon="trash" loading={keyBusy} onClick={removeKey}>Remove key</Btn>}
+            <a className="text-xs font-semibold text-violet hover:underline ml-auto flex items-center gap-1" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a free key<Icon name="external" size={11}/></a></div>
+        </div>}
     </Section>
     <Section icon="cloud" title="Sync" sub={store.engine==='cloud'?'Your account lives in the cloud: every chat, quiz and deadline is saved and follows you to any device.':'This workspace lives only in this browser (IndexedDB) and syncs across tabs.'}>
       <div className="rounded-xl border border-line bg-surface2 p-4 space-y-1.5 text-xs">
@@ -3355,7 +3396,7 @@ function LandingPage(){
   ];
   const FAQ=[
     {q:'Is my data really synced across devices?',a:'New accounts are stored only in this browser and do not sync across devices. Use the app export and import options to move data. Existing cloud sessions continue to sync their saved data.'},
-    {q:'Is the AI free?',a:'Yes. The built-in offline engine works without an API key or Google account. Device-only accounts use this offline engine.'},
+    {q:'Is the AI free?',a:'The built-in offline engine works without an API key. To use Gemini, add your own key in Settings; for device-only accounts it stays in this browser and is sent directly to Google.'},
     {q:'What happens when the backend is down?',a:'Nothing breaks. Quizzes, deadlines, mind maps, documents, progress and analytics run on-device; AI features fall back to the 17-topic local library and clearly say "Local engine". Offline writes queue and flush on reconnect.'},
     {q:'Which files can I upload?',a:'PDF, TXT and Markdown up to 10 MB. Text is extracted per page, split into ~900-character chunks with page numbers, and retrieved before answering — with honest refusals when your document doesn\u2019t cover the question.'},
     {q:'Is my data private?',a:'New accounts and their data are stored in this browser only. Existing cloud accounts use database row-level security. The one-click demo stays in this browser.'},

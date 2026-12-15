@@ -4,12 +4,13 @@ An academic workspace: deadlines, subjects, quizzes, mind maps, a mistake detect
 
 - **Device-only accounts** use a name and password. No email or Google login is required; accounts and study data stay in this browser and do not sync across devices.
 - **Password recovery** uses a code shown on this device. Keep your password safe: there is no email-based recovery.
-- **Offline-first AI** works without a Google account or API key. Existing hosted accounts can still use the Gemini API described below.
+- **Offline-first AI** works without a Google account or API key. A device-only account can add a Gemini key in Settings; it is stored unencrypted in this browser and sent directly to Google, not uploaded or synced. Restrict the key to the Gemini API and the app's referrer; Google quotas and billing apply.
 - **One-click demo** stays in the browser (no account, offline engine) so judges can look around without signing up.
 
 ```
 index.html              the whole app (React, runs in the browser)
-vendor/supabase-js.js   Supabase client, bundled locally (no CDN needed for login)
+vendor/supabase-js.js   Supabase client, bundled locally for existing cloud sessions
+vendor/gemini-client.js direct Gemini API client for device-only accounts
 api/config.js           GET  /api/config   public Supabase URL + anon key
 api/key.js              GET/POST/DELETE /api/key   the user's own Gemini key
 api/ai/chat.js          POST /api/ai/chat  answers with the user's own key
@@ -83,8 +84,9 @@ This only affects confirmation and password-reset links for existing hosted acco
 
 1. Open `https://YOUR-APP.vercel.app/api/config`. You should see JSON with your Supabase URL. If you see `"missing": [...]`, those env vars aren't set; add them and redeploy.
 2. Open the site → **Create account**. Enter a name and password; the account is saved only in that browser.
-3. **AI Study Assistant** works with the offline engine without a Google API key.
-4. To use the same workspace elsewhere, export your data and import it on that device; accounts do not sync.
+3. **Settings → Gemini AI** → paste a key from <https://aistudio.google.com/apikey> and verify it. The key stays in this browser and is sent directly to Google.
+4. **AI Study Assistant** uses Gemini when a key is saved, or the offline engine when no key is set.
+5. To use the same workspace elsewhere, export your data and import it on that device; accounts and Gemini keys do not sync.
 
 ## How existing hosted accounts' data is stored
 
@@ -97,6 +99,7 @@ This only affects confirmation and password-reset links for existing hosted acco
 | Symptom | Fix |
 |---|---|
 | Account created on one device is missing elsewhere | Device-only accounts do not sync. Use the app's export/import options to move data. |
+| Gemini key cannot be saved from Settings | Check the key at aistudio.google.com/apikey and make sure the browser can reach Google. |
 | "Google rejected this API key" | Make a new key at aistudio.google.com/apikey and paste the whole thing (starts with `AIza`). |
 | "Gemini free-tier quota is used up" | Wait a minute, or use a key from another Google account. |
 | "Model … is not available" | Set `GEMINI_MODEL` to a current model, such as `gemini-2.5-flash` or `gemini-flash-latest`, and redeploy. |
