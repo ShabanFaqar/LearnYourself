@@ -84,7 +84,7 @@ This only affects confirmation and password-reset links for existing hosted acco
 
 1. Open `https://YOUR-APP.vercel.app/api/config`. You should see JSON with your Supabase URL. If you see `"missing": [...]`, those env vars aren't set; add them and redeploy.
 2. Open the site → **Create account**. Enter a name and password; the account is saved only in that browser.
-3. **Settings → Gemini AI** → paste a key from <https://aistudio.google.com/apikey> and verify it. The key stays in this browser and is sent directly to Google.
+3. Open **Profile → Gemini AI** (also available in Settings), paste a key from <https://aistudio.google.com/apikey>, and verify it. The key stays in this browser and is sent directly to Google.
 4. **AI Study Assistant** uses Gemini when a key is saved, or the offline engine when no key is set.
 5. To use the same workspace elsewhere, export your data and import it on that device; accounts and Gemini keys do not sync.
 

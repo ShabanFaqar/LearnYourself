@@ -1273,7 +1273,7 @@ const AI={
       else content=topic.levels[useLv]+'\n\nKey points:\n'+topic.points.map(p=>'\u2022 '+p.h+' — '+p.d).join('\n')+'\n\nWorked example ('+topic.example.title+'):\n'+topic.example.steps.join('\n')+'\n\nReal-world use: '+topic.world+'\n\nWatch out: '+topic.mistake.wrong+' '+topic.mistake.fix;
       return{content,source:'local',citations:[],follow:topic.points.slice(0,3).map(p=>'Why does '+p.h.toLowerCase()+' matter?'),topicId:topic.id};
     }
-    return{content:"I'm the local engine — I run fully offline and I'm honest about my limits. Right now I can:\n\n\u2022 Explain any of the 17 built-in topics (Python, Calculus, Data Structures, Linear Algebra) at three levels\n\u2022 Answer questions grounded in a document you attach, with page citations\n\u2022 Generate quizzes and find mistakes in math steps or code\n\nFor open-ended questions, add your own Gemini API key in Settings \u2192 Gemini AI to use Gemini. Try one of the suggestions below meanwhile.",source:'local',citations:[],follow:['Explain the chain rule','What is Big-O?','How do linked lists work?','Explain eigenvalues simply']};
+    return{content:"I'm the local engine — I run fully offline and I'm honest about my limits. Right now I can:\n\n\u2022 Explain any of the 17 built-in topics (Python, Calculus, Data Structures, Linear Algebra) at three levels\n\u2022 Answer questions grounded in a document you attach, with page citations\n\u2022 Generate quizzes and find mistakes in math steps or code\n\nFor open-ended questions, add your own Gemini API key in Profile or Settings \u2192 Gemini AI to use Gemini. Try one of the suggestions below meanwhile.",source:'local',citations:[],follow:['Explain the chain rule','What is Big-O?','How do linked lists work?','Explain eigenvalues simply']};
   }
 };
 
@@ -3061,9 +3061,10 @@ function ProfilePage(){
           <button key={s.v} onClick={()=>setForm(f=>({...f,learning_style:s.v}))} className={cls('flex flex-col items-center gap-1.5 py-3 rounded-xl border text-xs font-semibold transition-all focus-ring',form.learning_style===s.v?'border-violet bg-violet/12 text-violet':'border-line text-mut hover:border-line2')}>
             <Icon name={s.icon} size={17}/>{s.v}</button>)}</div></Field>
       <div className="flex items-center justify-between pt-2">
-        <span className="text-xs text-mut">Member since {fmtDateFull(profile.created_at)} · {session?.email}</span>
+        <span className="text-xs text-mut">Member since {fmtDateFull(profile.created_at)} · {session?.name||session?.email||'Device account'}</span>
         <Btn variant="p" icon="check" loading={saving} onClick={save}>Save profile</Btn></div>
     </div>
+    <GeminiKeyPanel/>
   </div>;
 }
 
@@ -3133,11 +3134,52 @@ function SettingsSection({icon,title,sub,children,innerRef}){
       <h3 className="font-display font-semibold">{title}</h3></div>
     {sub&&<p className="text-xs text-mut mb-4 ml-[42px]">{sub}</p>}<div className={sub?'':'mt-4'}>{children}</div></div>;
 }
+function GeminiKeyPanel({innerRef}){
+  const{toast}=useApp();
+  const[keyInput,setKeyInput]=useState('');const[keyBusy,setKeyBusy]=useState(false);const[keyErr,setKeyErr]=useState('');const[showKey,setShowKey]=useState(false);
+  const[,forceK]=useState(0);
+  useEffect(()=>{const u=store.sub('*',()=>forceK(x=>x+1));store.keyStatus(true).catch(e=>setKeyErr(e.detail||'Could not load your key status.'));return u;},[]);
+  const saveKey=async()=>{const k=keyInput.trim();setKeyErr('');
+    if(!/^[0-9A-Za-z][0-9A-Za-z_.\-]{19,199}$/.test(k)){setKeyErr('That does not look like a Gemini key. Copy the whole key from aistudio.google.com/apikey (no spaces).');return;}
+    setKeyBusy(true);try{await store.saveGeminiKey(k);setKeyInput('');setShowKey(false);toast(store.engine==='cloud'?'Gemini key verified and saved encrypted on the server.':'Gemini key verified and saved on this device.','success');}catch(e){setKeyErr(e.detail||e.message);}setKeyBusy(false);};
+  const removeKey=async()=>{setKeyBusy(true);setKeyErr('');try{await store.deleteGeminiKey();toast(store.engine==='cloud'?'Gemini key removed from your account.':'Gemini key removed from this device.','info');}catch(e){setKeyErr(e.detail||e.message);}setKeyBusy(false);};
+  const ki=store.keyInfo;
+  return <SettingsSection icon="key" title="Gemini AI · your own API key" sub={store.engine==='cloud'?'Cloud account keys are verified with Google and encrypted on the server.':'Your key is stored in this browser and sent directly to Google; it is not encrypted or synced.'} innerRef={innerRef}>
+    {store.engine==='cloud'
+      ?<div className="space-y-3">
+        <div className="rounded-xl border border-line bg-surface2 p-4 flex items-center gap-3 flex-wrap">
+          {!ki?<span className="text-xs text-mut flex items-center gap-1.5"><Icon name="loader" size={12} className="spin"/>Checking your key…</span>
+          :ki.hasKey?<><Chip color="mint"><Icon name="checkCircle" size={11}/>Key saved</Chip><span className="font-mono text-xs">{ki.hint}</span>{ki.updatedAt&&<span className="text-[11px] text-mut">updated {fmtRel(ki.updatedAt)}</span>}</>
+          :<><Chip color="amber"><Icon name="warn" size={11}/>No key yet</Chip><span className="text-xs text-mut">The assistant uses the offline engine until you add one.</span></>}
+        </div>
+        <Field label={ki&&ki.hasKey?'Replace your key':'Paste your Gemini API key'} error={keyErr} hint="Free from aistudio.google.com/apikey · no card needed">
+          <div className="relative"><input className={cls('inp !pr-10 font-mono',keyErr&&'inp-err')} type={showKey?'text':'password'} autoComplete="off" spellCheck={false} placeholder="Paste your Gemini key" value={keyInput} onChange={e=>setKeyInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();saveKey();}}}/>
+            <button type="button" className="absolute right-3 top-1/2 -translate-y-1/2 text-mut hover:text-ink" onClick={()=>setShowKey(s=>!s)} aria-label="Toggle key visibility"><Icon name={showKey?'eyeOff':'eye'} size={15}/></button></div></Field>
+        <div className="flex gap-2 flex-wrap items-center"><Btn variant="p" icon="shield" loading={keyBusy} onClick={saveKey} disabled={!keyInput.trim()}>Verify & save</Btn>
+          {ki&&ki.hasKey&&<Btn variant="danger" icon="trash" loading={keyBusy} onClick={removeKey}>Remove key</Btn>}
+          <a className="text-xs font-semibold text-violet hover:underline ml-auto flex items-center gap-1" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a free key<Icon name="external" size={11}/></a></div>
+      </div>
+      :<div className="space-y-3">
+        <div className="rounded-xl border border-line bg-surface2 p-4 flex items-center gap-3 flex-wrap">
+          {ki===null?<span className="text-xs text-mut flex items-center gap-1.5"><Icon name="loader" size={12} className="spin"/>Checking for a key…</span>
+          :ki.hasKey?<><Chip color="mint"><Icon name="checkCircle" size={11}/>Key saved on this device</Chip><span className="font-mono text-xs">{ki.hint}</span></>
+          :<><Chip color="amber"><Icon name="warn" size={11}/>No key yet</Chip><span className="text-xs text-mut">The offline engine answers until you add one.</span></>}
+        </div>
+        <Field label={ki&&ki.hasKey?'Replace your key':'Paste your Gemini API key'} error={keyErr} hint="Free from aistudio.google.com/apikey · no card needed">
+          <div className="relative"><input className={cls('inp !pr-10 font-mono',keyErr&&'inp-err')} type={showKey?'text':'password'} autoComplete="off" spellCheck={false} placeholder="Paste your Gemini key" value={keyInput} onChange={e=>setKeyInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();saveKey();}}}/>
+            <button type="button" className="absolute right-3 top-1/2 -translate-y-1/2 text-mut hover:text-ink" onClick={()=>setShowKey(s=>!s)} aria-label="Toggle key visibility"><Icon name={showKey?'eyeOff':'eye'} size={15}/></button></div></Field>
+        <p className="text-[11px] text-mut">The key is stored unencrypted in this browser and sent directly to Google for Gemini requests; it is not uploaded to LearnYourself or synced. Page scripts and anyone with access to this browser profile may be able to access it. Use a dedicated key restricted to the Gemini API and this site’s referrer. Google’s quota and billing rules apply.</p>
+        <div className="flex gap-2 flex-wrap items-center"><Btn variant="p" icon="shield" loading={keyBusy} onClick={saveKey} disabled={!keyInput.trim()}>Verify & save on device</Btn>
+          {ki&&ki.hasKey&&<Btn variant="danger" icon="trash" loading={keyBusy} onClick={removeKey}>Remove key</Btn>}
+          <a className="text-xs font-semibold text-violet hover:underline ml-auto flex items-center gap-1" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a free key<Icon name="external" size={11}/></a></div>
+      </div>}
+  </SettingsSection>;
+}
 function SettingsPage(){
   const{settings,updateSettings,toast,session,signOut,intent,clearIntent,nav}=useApp();
-  const[keyInput,setKeyInput]=useState('');const[keyBusy,setKeyBusy]=useState(false);const[keyErr,setKeyErr]=useState('');const[showKey,setShowKey]=useState(false);const[syncBusy,setSyncBusy]=useState(false);
+  const[syncBusy,setSyncBusy]=useState(false);
   const[,forceK]=useState(0);
-  useEffect(()=>{const u=store.sub('*',()=>forceK(x=>x+1));if(store.engine==='cloud')store.keyStatus(true).catch(e=>setKeyErr(e.detail||'Could not load your key status.'));return u;},[]);
+  useEffect(()=>{const u=store.sub('*',()=>forceK(x=>x+1));return u;},[]);
   const geminiRef=useRef(null);
   const[diag,setDiag]=useState(null);const[diagRunning,setDiagRunning]=useState(false);
   const[wipeConfirm,setWipeConfirm]=useState(false);
@@ -3147,12 +3189,7 @@ function SettingsPage(){
   useEffect(()=>{if(intent?.scroll==='gemini'){setTimeout(()=>geminiRef.current?.scrollIntoView({behavior:'smooth'}),150);clearIntent();}
     if(intent?.scroll==='devkit'){setTimeout(()=>devRef.current?.scrollIntoView({behavior:'smooth'}),150);clearIntent();}
     if(intent?.scroll==='diagnostics'){setTimeout(()=>diagRef.current?.scrollIntoView({behavior:'smooth'}),150);if(intent.run)runDiag();clearIntent();}},[intent]);
-  const saveKey=async()=>{const k=keyInput.trim();setKeyErr('');
-    if(!/^[0-9A-Za-z][0-9A-Za-z_.\-]{19,199}$/.test(k)){setKeyErr('That does not look like a Gemini key. Copy the whole key from aistudio.google.com/apikey (no spaces).');return;}
-    setKeyBusy(true);try{await store.saveGeminiKey(k);setKeyInput('');setShowKey(false);toast(store.engine==='cloud'?'Gemini key verified and saved encrypted on the server.':'Gemini key verified and saved on this device.','success');}catch(e){setKeyErr(e.detail||e.message);}setKeyBusy(false);};
-  const removeKey=async()=>{setKeyBusy(true);setKeyErr('');try{await store.deleteGeminiKey();toast(store.engine==='cloud'?'Gemini key removed from your account.':'Gemini key removed from this device.','info');}catch(e){setKeyErr(e.detail||e.message);}setKeyBusy(false);};
   const syncNow=async()=>{setSyncBusy(true);try{await store.flush();await store.cloudRefresh();toast('Synced with your account.','success');}catch(e){toast('Sync failed: '+(e.message||'network error'),'error');}setSyncBusy(false);};
-  const ki=store.keyInfo;
   const exportJSON=()=>{const dump={exported_at:nowISO(),tables:Object.fromEntries(TABLES.map(t=>[t,store.list(t)]))};
     download('learnyourself-workspace.json',JSON.stringify(dump,null,2),'application/json');toast('Workspace exported as JSON.','success');};
   const Section=SettingsSection;
@@ -3181,36 +3218,7 @@ function SettingsPage(){
         <Slider label="Voice pitch" value={settings.tts_pitch} min={0.5} max={2} step={0.1} onChange={v=>updateSettings({tts_pitch:v})} fmt={v=>v.toFixed(1)}/>
       </div>
     </Section>
-    <Section icon="key" title="Gemini AI · your own API key" sub={store.engine==='cloud'?'Cloud account keys are verified with Google and encrypted on the server.':'Your key is stored in this browser and sent directly to Google; it is not encrypted or synced.'} innerRef={geminiRef}>
-      {store.engine==='cloud'
-        ?<div className="space-y-3">
-          <div className="rounded-xl border border-line bg-surface2 p-4 flex items-center gap-3 flex-wrap">
-            {!ki?<span className="text-xs text-mut flex items-center gap-1.5"><Icon name="loader" size={12} className="spin"/>Checking your key…</span>
-            :ki.hasKey?<><Chip color="mint"><Icon name="checkCircle" size={11}/>Key saved</Chip><span className="font-mono text-xs">{ki.hint}</span>{ki.updatedAt&&<span className="text-[11px] text-mut">updated {fmtRel(ki.updatedAt)}</span>}</>
-            :<><Chip color="amber"><Icon name="warn" size={11}/>No key yet</Chip><span className="text-xs text-mut">The assistant uses the offline engine until you add one.</span></>}
-          </div>
-          <Field label={ki&&ki.hasKey?'Replace your key':'Paste your Gemini API key'} error={keyErr} hint="Free from aistudio.google.com/apikey · no card needed">
-            <div className="relative"><input className={cls('inp !pr-10 font-mono',keyErr&&'inp-err')} type={showKey?'text':'password'} autoComplete="off" spellCheck={false} placeholder="Paste your Gemini key" value={keyInput} onChange={e=>setKeyInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();saveKey();}}}/>
-              <button type="button" className="absolute right-3 top-1/2 -translate-y-1/2 text-mut hover:text-ink" onClick={()=>setShowKey(s=>!s)} aria-label="Toggle key visibility"><Icon name={showKey?'eyeOff':'eye'} size={15}/></button></div></Field>
-          <div className="flex gap-2 flex-wrap items-center"><Btn variant="p" icon="shield" loading={keyBusy} onClick={saveKey} disabled={!keyInput.trim()}>Verify & save</Btn>
-            {ki&&ki.hasKey&&<Btn variant="danger" icon="trash" loading={keyBusy} onClick={removeKey}>Remove key</Btn>}
-            <a className="text-xs font-semibold text-violet hover:underline ml-auto flex items-center gap-1" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a free key<Icon name="external" size={11}/></a></div>
-        </div>
-        :<div className="space-y-3">
-          <div className="rounded-xl border border-line bg-surface2 p-4 flex items-center gap-3 flex-wrap">
-            {ki===null?<span className="text-xs text-mut flex items-center gap-1.5"><Icon name="loader" size={12} className="spin"/>Checking for a key…</span>
-            :ki.hasKey?<><Chip color="mint"><Icon name="checkCircle" size={11}/>Key saved on this device</Chip><span className="font-mono text-xs">{ki.hint}</span></>
-            :<><Chip color="amber"><Icon name="warn" size={11}/>No key yet</Chip><span className="text-xs text-mut">The offline engine answers until you add one.</span></>}
-          </div>
-          <Field label={ki&&ki.hasKey?'Replace your key':'Paste your Gemini API key'} error={keyErr} hint="Free from aistudio.google.com/apikey · no card needed">
-            <div className="relative"><input className={cls('inp !pr-10 font-mono',keyErr&&'inp-err')} type={showKey?'text':'password'} autoComplete="off" spellCheck={false} placeholder="Paste your Gemini key" value={keyInput} onChange={e=>setKeyInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();saveKey();}}}/>
-              <button type="button" className="absolute right-3 top-1/2 -translate-y-1/2 text-mut hover:text-ink" onClick={()=>setShowKey(s=>!s)} aria-label="Toggle key visibility"><Icon name={showKey?'eyeOff':'eye'} size={15}/></button></div></Field>
-          <p className="text-[11px] text-mut">The key is stored unencrypted in this browser and sent directly to Google for Gemini requests; it is not uploaded to LearnYourself or synced. Page scripts and anyone with access to this browser profile may be able to access it. Use a dedicated key restricted to the Gemini API and this site’s referrer. Google’s quota and billing rules apply.</p>
-          <div className="flex gap-2 flex-wrap items-center"><Btn variant="p" icon="shield" loading={keyBusy} onClick={saveKey} disabled={!keyInput.trim()}>Verify & save on device</Btn>
-            {ki&&ki.hasKey&&<Btn variant="danger" icon="trash" loading={keyBusy} onClick={removeKey}>Remove key</Btn>}
-            <a className="text-xs font-semibold text-violet hover:underline ml-auto flex items-center gap-1" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a free key<Icon name="external" size={11}/></a></div>
-        </div>}
-    </Section>
+    <GeminiKeyPanel innerRef={geminiRef}/>
     <Section icon="cloud" title="Sync" sub={store.engine==='cloud'?'Your account lives in the cloud: every chat, quiz and deadline is saved and follows you to any device.':'This workspace lives only in this browser (IndexedDB) and syncs across tabs.'}>
       <div className="rounded-xl border border-line bg-surface2 p-4 space-y-1.5 text-xs">
         {store.engine==='cloud'&&session?.email&&<div className="flex justify-between gap-3"><span className="text-mut">Account</span><span className="font-semibold truncate">{session.email}</span></div>}
@@ -3396,7 +3404,7 @@ function LandingPage(){
   ];
   const FAQ=[
     {q:'Is my data really synced across devices?',a:'New accounts are stored only in this browser and do not sync across devices. Use the app export and import options to move data. Existing cloud sessions continue to sync their saved data.'},
-    {q:'Is the AI free?',a:'The built-in offline engine works without an API key. To use Gemini, add your own key in Settings; for device-only accounts it stays in this browser and is sent directly to Google.'},
+    {q:'Is the AI free?',a:'The built-in offline engine works without an API key. To use Gemini, add your own key in Profile or Settings; for device-only accounts it stays in this browser and is sent directly to Google.'},
     {q:'What happens when the backend is down?',a:'Nothing breaks. Quizzes, deadlines, mind maps, documents, progress and analytics run on-device; AI features fall back to the 17-topic local library and clearly say "Local engine". Offline writes queue and flush on reconnect.'},
     {q:'Which files can I upload?',a:'PDF, TXT and Markdown up to 10 MB. Text is extracted per page, split into ~900-character chunks with page numbers, and retrieved before answering — with honest refusals when your document doesn\u2019t cover the question.'},
     {q:'Is my data private?',a:'New accounts and their data are stored in this browser only. Existing cloud accounts use database row-level security. The one-click demo stays in this browser.'},
